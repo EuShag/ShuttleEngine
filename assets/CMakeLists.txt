@@ -1,0 +1,10 @@
+add_subdirectory(
+    core)
+add_subdirectory(
+    formats)
+add_subdirectory(
+    texture_compiler)
+add_subdirectory(
+    scene_compiler)
+add_subdirectory(
+    environment_compiler)
