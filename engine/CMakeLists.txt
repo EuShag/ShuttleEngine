@@ -107,7 +107,6 @@ target_compile_definitions(
         VULKAN_HPP_HANDLE_ERROR_OUT_OF_DATE_AS_SUCCESS)
 
 target_link_libraries(engine PRIVATE vk-bootstrap::vk-bootstrap)
-target_link_libraries(engine PRIVATE async::async)
 target_link_libraries(engine PRIVATE pal::pal)
 target_link_libraries(engine PRIVATE shuttle_asset_formats)
 target_link_libraries(engine PRIVATE shuttle_scene_compiler)

@@ -5,10 +5,7 @@
 #ifndef SHUTTLEENGINE_RESOURCE_HPP
 #define SHUTTLEENGINE_RESOURCE_HPP
 #include <atomic>
-#include <iostream>
 #include <optional>
-#include <ostream>
-#include <vector>
 
 #include "concurrentqueue.h"
 
@@ -18,10 +15,15 @@ namespace shuttle::engine {
 
     template<typename TResource>
     class Resource {
+        static constexpr uint32_t INITIAL_GENERATION = 1;
+        static constexpr uint32_t DESTROY_PENDING_BIT = 1 << 31;
+        static constexpr uint32_t COUNTER_MASK = ~DESTROY_PENDING_BIT; // 0x7FFFFFFF
+
     public:
         Resource() = default;
         explicit Resource(TResource&& res) : resource{std::move(res)} {}
 
+        // Ресурс обладает строго эксклюзивным владением — копирование и перемещение самого слота запрещены
         Resource(Resource&&) = delete;
         Resource(Resource const&) = delete;
         Resource& operator=(Resource const&) = delete;
@@ -29,12 +31,10 @@ namespace shuttle::engine {
 
         // Замена ресурса новым по месту (In-Place Construction)
         void replace(TResource&& newResource) {
-            // 1. Старый ресурс автоматически уничтожается (~TResource)
-            // 2. На его МЕСТО в памяти конструируется новый newResource через Placement New!
             resource.emplace(std::move(newResource));
         }
 
-        // Метод проверки: совпадает ли поколение хэндла с поколением слота?
+        // Проверка поколения: валиден ли текущий хэндл у пользователя
         [[nodiscard]] bool validateGeneration(uint32_t handleGen) const noexcept {
             return hasValue() && (generation.load(std::memory_order_relaxed) == handleGen);
         }
@@ -43,78 +43,70 @@ namespace shuttle::engine {
             return generation.load(std::memory_order_relaxed);
         }
 
-        // Запрос на удаление (вызывается из Главного Потока)
+        // --- ХОЛОДНЫЙ ПУТЬ: Запрос на удаление (Вызывается ЕДИНСТВЕННЫМ потоком управления) ---
         [[nodiscard]] bool setDestroy() {
-            // 1. Устанавливаем флаг удаления с memory_order_release,
-            // чтобы фоновые потоки гарантированно увидели наше намерение.
-            mustDestroy.store(true, std::memory_order_release);
+            // 1. Атомарно взводим бит удаления одной процессорной инструкцией LOCK OR
+            uint32_t oldState = m_controlState.fetch_or(DESTROY_PENDING_BIT, std::memory_order_acq_rel);
 
-            // 2. Делаем атомарный снимок счетчика «в полете» прямо сейчас
-            uint32_t currentInFlight = inFlightCounter.load(std::memory_order_acquire);
-
-            // 3. Передаем этот снимок в tryDestroy, исключая двойное чтение!
-            return tryDestroy(currentInFlight);
-        }
-
-        // Захват ресурса на время работы GPU (Вызывается перед отправкой задачи)
-        [[nodiscard]] bool acquire() noexcept {
-            uint32_t currentCounter = inFlightCounter.load(std::memory_order_acquire);
-
-            while (true) {
-                // 1. Проверяем флаг уничтожения. Если он взведен — захват НЕВОЗМОЖЕН!
-                if (mustDestroy.load(std::memory_order_acquire)) {
-                    return false; // Ресурс блокирован, его уже удаляют
+            // 2. Если в старом состоянии счетчик in-flight операций БЫЛ равен 0,
+            // значит GPU сейчас не использует ресурс. Удаляем его немедленно прямо здесь!
+            // Так как поток управления эксклюзивен, oldState в этот момент может быть строго равен только 0.
+            if (oldState == 0) {
+                if (resource.has_value()) {
+                    resource.reset(); // Освобождаем VRAM / память процессора
+                    generation.fetch_add(1, std::memory_order_release); // Инвалидируем старые хэндлы
+                    m_controlState.store(0, std::memory_order_release); // Сбрасываем стейт слота
+                    return true;
                 }
-
-                // 2. Если порт чист, пытаемся атомарно инкрементировать счетчик задач
-                // compare_exchange гарантирует, что между проверкой mustDestroy и инкрементом счетчика данные не изменятся скрытно
-                if (inFlightCounter.compare_exchange_weak(
-                        currentCounter,
-                        currentCounter + 1,
-                        std::memory_order_acq_rel,
-                        std::memory_order_acquire))
-                {
-                    return true; // Успешный захват, ресурс в безопасности на время работы GPU
-                }
-                // Если другой поток успел изменить счетчик раньше нас, compare_exchange обновит currentCounter, и мы уйдем на следующий цикл проверки
-            }
-        }
-
-
-        // Освобождение из FenceWaiter (Фоновый Поток)
-        [[nodiscard]] bool release() {
-            // fetch_sub возвращает СТАРОЕ значение.
-            // Если старое было 1, значит после вычитания стало строго 0!
-            uint32_t oldCounter = inFlightCounter.fetch_sub(1, std::memory_order_acq_rel);
-            uint32_t currentCounter = oldCounter - 1;
-
-            return tryDestroy(currentCounter);
-        }
-
-        // Быстрая проверка: помечен ли ресурс на удаление?
-        [[nodiscard]] bool isPendingDelete() const noexcept {
-            return mustDestroy.load(std::memory_order_relaxed);
-        }
-
-        bool tryDestroy(uint32_t knownInFlightCount) {
-            // Используем ПЕРЕДАННЫЙ локальный снимок счетчика, избегая двойного чтения!
-            if (knownInFlightCount == 0 && mustDestroy.load(std::memory_order_acquire))
-            {
-                bool expected = true;
-                if (mustDestroy.compare_exchange_strong(expected, false)) {
-                    if (resource.has_value()) {
-                        // 1. Уничтожаем ресурс (освобождаем VRAM)
-                        TResource destroyedResource = std::move(*resource);
-                        resource.reset();
-
-                        // 2. ИНКРЕМЕНТИРУЕМ ПОКОЛЕНИЕ СЛОТА!
-                        generation.fetch_add(1, std::memory_order_release);
-                        return true;
-                    }
-                }
-                return false;
             }
             return false;
+        }
+
+        [[nodiscard]] bool acquire() noexcept {
+            // Читаем текущее состояние без блокировки
+            uint32_t current = m_controlState.load(std::memory_order_relaxed);
+
+            while (true) {
+                // 1. ПРОВЕРКА: Если бит удаления уже взведен, СРАЗУ отказываем в захвате.
+                // Мы НЕ трогали и НЕ инкрементировали память. Мы в полной безопасности.
+                if (current & DESTROY_PENDING_BIT) {
+                    return false;
+                }
+
+                // 2. ПЫТАЕМСЯ ЗАХВАТИТЬ: Атомарно прибавляем 1 к счетчику задач.
+                // compare_exchange_weak запишет (current + 1) ТОЛЬКО если состояние в памяти
+                // до сих пор в точности равно current (то есть бит удаления НЕ взвелся за этот миг).
+                if (m_controlState.compare_exchange_weak(current, current + 1,
+                                                         std::memory_order_acq_rel,
+                                                         std::memory_order_relaxed)) {
+                    return true; // Успешный захват на счастливом пути!
+                }
+
+                // Если CAS сорвался, переменная `current` автоматически обновилась
+                // актуальным значением из памяти, и цикл проверяет её заново.
+            }
+        }
+
+        [[nodiscard]] bool release() {
+            // 1. Ультрабыстрый декремент счетчика одной процессорной инструкцией LOCK XADD
+            uint32_t oldState = m_controlState.fetch_sub(1, std::memory_order_acq_rel);
+
+            // 2. Если до вычитания старое состояние было строго равно (DESTROY_PENDING_BIT | 1),
+            // значит, этот фоновый поток вернул ПОСЛЕДНЮЮ задачу с GPU, пока флаг удаления уже стоял.
+            // Мы — последний живой поток для этого ресурса, безопасно очищаем VRAM по месту.
+            if (oldState == (DESTROY_PENDING_BIT | 1)) {
+                if (resource.has_value()) {
+                    resource.reset(); // Освобождаем ресурсы
+                    generation.fetch_add(1, std::memory_order_release); // Инвалидируем хэндлы
+                    m_controlState.store(0, std::memory_order_release); // Обнуляем стейт управления
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool isPendingDelete() const noexcept {
+            return (m_controlState.load(std::memory_order_relaxed) & DESTROY_PENDING_BIT) != 0;
         }
 
         [[nodiscard]] TResource* get() noexcept {
@@ -126,11 +118,16 @@ namespace shuttle::engine {
         }
 
     private:
-        std::optional<TResource> resource;       // std::optional позволяет делать .reset()
+        std::optional<TResource> resource;
         std::atomic<uint32_t> generation{INITIAL_GENERATION};
-        std::atomic<uint32_t> inFlightCounter{0}; // Атомарный счетчик полета GPU
-        std::atomic<bool> mustDestroy{false};     // АТОМАРНЫЙ флаг удаления!
+
+        alignas(std::hardware_destructive_interference_size)
+        // Единое упакованное слово управления:
+        // [1 бит (31-й): DESTROY_PENDING_BIT] + [31 бит (0-30): inFlightCounter]
+        std::atomic<uint32_t> m_controlState{0};
     };
+
+
 
     template<typename TResource>
     struct ResourceTraits;
