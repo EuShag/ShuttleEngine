@@ -1,0 +1,50 @@
+{
+	"bmi-installation" : null,
+	"compiler-frontend-variant" : "GNU",
+	"compiler-id" : "GNU",
+	"compiler-simulate-id" : "",
+	"config" : "Release",
+	"cxx-modules" : {},
+	"database-info" : null,
+	"dir-cur-bld" : "E:/Users/Shagu/Projects/ShuttleEngine/cmake-build-mingw-release/assets/environment_compiler",
+	"dir-cur-src" : "E:/Users/Shagu/Projects/ShuttleEngine/assets/environment_compiler",
+	"dir-top-bld" : "E:/Users/Shagu/Projects/ShuttleEngine/cmake-build-mingw-release",
+	"dir-top-src" : "E:/Users/Shagu/Projects/ShuttleEngine",
+	"exports" : [],
+	"forward-modules-from-target-dirs" : [],
+	"include-dirs" : 
+	[
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\environment_compiler\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\external\\stb",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\environment_compiler\\src",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\environment_compiler\\..\\formats\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\environment_compiler\\..\\texture_compiler\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\environment_compiler\\..\\core\\include",
+		"C:\\VulkanSDK\\1.4.350.0\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\formats\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\core\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\texture_compiler\\include",
+		"E:\\Users\\Shagu\\Projects\\ShuttleEngine\\assets\\scene_compiler\\include"
+	],
+	"language" : "CXX",
+	"linked-target-dirs" : [],
+	"module-dir" : "E:/Users/Shagu/Projects/ShuttleEngine/cmake-build-mingw-release/assets/environment_compiler/CMakeFiles/shuttle_environment_compiler.dir",
+	"sources" : 
+	{
+		"assets/environment_compiler/CMakeFiles/shuttle_environment_compiler.dir/src/compiled_environment_blob_writer.cpp.obj" : 
+		{
+			"language" : "CXX",
+			"source" : "E:/Users/Shagu/Projects/ShuttleEngine/assets/environment_compiler/src/compiled_environment_blob_writer.cpp"
+		},
+		"assets/environment_compiler/CMakeFiles/shuttle_environment_compiler.dir/src/environment_baker.cpp.obj" : 
+		{
+			"language" : "CXX",
+			"source" : "E:/Users/Shagu/Projects/ShuttleEngine/assets/environment_compiler/src/environment_baker.cpp"
+		},
+		"assets/environment_compiler/CMakeFiles/shuttle_environment_compiler.dir/src/environment_compiler.cpp.obj" : 
+		{
+			"language" : "CXX",
+			"source" : "E:/Users/Shagu/Projects/ShuttleEngine/assets/environment_compiler/src/environment_compiler.cpp"
+		}
+	}
+}
